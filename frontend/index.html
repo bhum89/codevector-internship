@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Product Browser</title>
+<style>
+  :root {
+    --ink: #1c1b19;
+    --paper: #faf8f4;
+    --line: #e2dfd6;
+    --accent: #a6502f;
+    --muted: #8a8578;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: 'Courier New', ui-monospace, monospace;
+    font-size: 14px;
+  }
+
+  header {
+    padding: 24px 32px 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+
+  h1 {
+    margin: 0 0 4px;
+    font-size: 20px;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+
+  .sub {
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .controls {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 16px 32px;
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+
+  select, button {
+    font-family: inherit;
+    font-size: 13px;
+    padding: 6px 10px;
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    cursor: pointer;
+  }
+
+  button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  button.primary {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .status {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  th, td {
+    text-align: left;
+    padding: 8px 32px;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }
+
+  th {
+    text-transform: uppercase;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    position: sticky;
+    top: 0;
+    background: var(--paper);
+  }
+
+  tr.live-row {
+    background: #fff7ec;
+  }
+
+  td.price { font-weight: bold; }
+  td.id { color: var(--muted); font-size: 11px; }
+
+  .pager {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    padding: 20px 32px 40px;
+  }
+
+  .empty {
+    padding: 60px 32px;
+    text-align: center;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Product Browser</h1>
+  <div class="sub">~200,000 products &middot; newest first &middot; cursor-paginated</div>
+</header>
+
+<div class="controls">
+  <label for="category-select">Category:</label>
+  <select id="category-select">
+    <option value="">All categories</option>
+  </select>
+  <button id="reset-btn">Back to newest</button>
+  <span class="status" id="status">Loading...</span>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Name</th>
+      <th>Category</th>
+      <th>Price</th>
+      <th>Created</th>
+      <th>ID</th>
+    </tr>
+  </thead>
+  <tbody id="product-rows"></tbody>
+</table>
+
+<div class="pager">
+  <button id="prev-btn">&larr; Previous</button>
+  <button id="next-btn" class="primary">Next &rarr;</button>
+</div>
+
+<script>
+  const API_BASE = ''; // same-origin
+
+  const state = {
+    category: '',
+    // cursorStack[i] = cursor used to fetch the page currently shown
+    // at index i. cursorStack[0] is always null (first page).
+    cursorStack: [null],
+    pageIndex: 0,
+    nextCursor: null,
+    hasMore: false,
+  };
+
+  const els = {
+    categorySelect: document.getElementById('category-select'),
+    resetBtn: document.getElementById('reset-btn'),
+    status: document.getElementById('status'),
+    rows: document.getElementById('product-rows'),
+    prevBtn: document.getElementById('prev-btn'),
+    nextBtn: document.getElementById('next-btn'),
+  };
+
+  function formatDate(iso) {
+    const d = new Date(iso);
+    return d.toLocaleString(undefined, {
+      year: 'numeric', month: 'short', day: 'numeric',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    });
+  }
+
+  function formatPrice(p) {
+    return '$' + Number(p).toFixed(2);
+  }
+
+  async function loadCategories() {
+    try {
+      const res = await fetch(`${API_BASE}/api/categories`);
+      const data = await res.json();
+      for (const cat of data.categories) {
+        const opt = document.createElement('option');
+        opt.value = cat;
+        opt.textContent = cat;
+        els.categorySelect.appendChild(opt);
+      }
+    } catch (err) {
+      console.error('Failed to load categories', err);
+    }
+  }
+
+  async function fetchPage(cursor) {
+    els.status.textContent = 'Loading...';
+    const params = new URLSearchParams();
+    if (state.category) params.set('category', state.category);
+    if (cursor) params.set('cursor', cursor);
+    params.set('limit', '20');
+
+    const start = performance.now();
+    const res = await fetch(`${API_BASE}/api/products?${params.toString()}`);
+    const data = await res.json();
+    const elapsedMs = Math.round(performance.now() - start);
+
+    renderRows(data.products);
+    state.nextCursor = data.nextCursor;
+    state.hasMore = data.hasMore;
+
+    els.nextBtn.disabled = !data.hasMore;
+    els.prevBtn.disabled = state.pageIndex === 0;
+
+    els.status.textContent =
+      `Page ${state.pageIndex + 1} - ${data.products.length} items - ${elapsedMs}ms`;
+  }
+
+  function renderRows(products) {
+    els.rows.innerHTML = '';
+
+    if (products.length === 0) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td colspan="5" class="empty">No products found.</td>`;
+      els.rows.appendChild(tr);
+      return;
+    }
+
+    for (const p of products) {
+      const tr = document.createElement('tr');
+      if (p.name && p.name.startsWith('LIVE-INSERTED')) {
+        tr.className = 'live-row';
+      }
+      tr.innerHTML = `
+        <td>${escapeHtml(p.name)}</td>
+        <td>${escapeHtml(p.category)}</td>
+        <td class="price">${formatPrice(p.price)}</td>
+        <td>${formatDate(p.createdAt)}</td>
+        <td class="id">${p._id}</td>
+      `;
+      els.rows.appendChild(tr);
+    }
+  }
+
+  function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  async function goToFirstPage() {
+    state.cursorStack = [null];
+    state.pageIndex = 0;
+    await fetchPage(null);
+  }
+
+  async function goNext() {
+    if (!state.hasMore || !state.nextCursor) return;
+    state.cursorStack.push(state.nextCursor);
+    state.pageIndex += 1;
+    await fetchPage(state.nextCursor);
+  }
+
+  async function goPrev() {
+    if (state.pageIndex === 0) return;
+    state.pageIndex -= 1;
+    const cursor = state.cursorStack[state.pageIndex];
+    await fetchPage(cursor);
+  }
+
+  els.categorySelect.addEventListener('change', (e) => {
+    state.category = e.target.value;
+    goToFirstPage();
+  });
+
+  els.resetBtn.addEventListener('click', goToFirstPage);
+  els.nextBtn.addEventListener('click', goNext);
+  els.prevBtn.addEventListener('click', goPrev);
+
+  (async function init() {
+    await loadCategories();
+    await goToFirstPage();
+  })();
+</script>
+
+</body>
+</html>
